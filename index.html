@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Excel Viewer with Filters</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <style>
+    body { background-color: #f8f9fa; padding: 20px; }
+    .filter-card { margin-bottom: 10px; }
+    .table-container { overflow-x: auto; margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h2 class="mb-4">📊 Excel File Viewer</h2>
+
+    <!-- File upload -->
+    <div class="mb-3">
+      <input type="file" id="upload" class="form-control" accept=".xlsx,.xls" />
+    </div>
+
+    <!-- Column selection -->
+    <div class="card mb-3">
+      <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
+        <span>Column Selection</span>
+        <button id="selectAllColumns" class="btn btn-light btn-sm">Select All</button>
+      </div>
+      <div class="card-body" id="columnSelection"></div>
+    </div>
+
+    <!-- Filters -->
+    <div class="card mb-3">
+      <div class="card-header bg-success text-white d-flex justify-content-between align-items-center">
+        <span>Filters</span>
+        <button id="addFilter" class="btn btn-light btn-sm">+ Add Filter</button>
+      </div>
+      <div class="card-body" id="filtersContainer"></div>
+    </div>
+
+    <!-- Table -->
+    <div class="table-container" id="tableContainer"></div>
+  </div>
+
+<script>
+let workbookData = [];
+let allColumns = [];
+let filters = [];
+let selectedColumns = [];
+
+document.getElementById('upload').addEventListener('change', handleFile);
+document.getElementById('addFilter').addEventListener('click', () => addFilter());
+document.getElementById('selectAllColumns').addEventListener('click', selectAllColumns);
+
+function handleFile(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    const data = new Uint8Array(e.target.result);
+    const workbook = XLSX.read(data, { type: 'array' });
+
+    const firstSheetName = workbook.SheetNames[0];
+    const worksheet = workbook.Sheets[firstSheetName];
+    workbookData = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
+
+    allColumns = Object.keys(workbookData[0]);
+    selectedColumns = [...allColumns];
+    renderColumnSelection();
+    renderTable();
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function renderColumnSelection() {
+  const container = document.getElementById('columnSelection');
+  container.innerHTML = '';
+  allColumns.forEach(col => {
+    const div = document.createElement('div');
+    div.className = 'form-check form-check-inline';
+    div.innerHTML = `
+      <input class="form-check-input" type="checkbox" id="col-${col}" value="${col}" ${selectedColumns.includes(col) ? 'checked' : ''}>
+      <label class="form-check-label" for="col-${col}">${col}</label>
+    `;
+    div.querySelector('input').addEventListener('change', (e) => {
+      if (e.target.checked) {
+        selectedColumns.push(col);
+      } else {
+        selectedColumns = selectedColumns.filter(c => c !== col);
+      }
+      renderTable();
+    });
+    container.appendChild(div);
+  });
+}
+
+function selectAllColumns() {
+  selectedColumns = [...allColumns];
+  renderColumnSelection();
+  renderTable();
+}
+
+function addFilter(column = "", values = []) {
+  filters.push({ column, values });
+  renderFilters();
+}
+
+function updateFilter(index, key, value) {
+  if (key === 'column') {
+    filters[index].column = value;
+  } else if (key === 'values') {
+    filters[index].values = value.split(',').map(v => v.trim()).filter(v => v !== "");
+  }
+  renderTable();
+}
+
+function deleteFilter(index) {
+  filters.splice(index, 1);
+  renderFilters();
+  renderTable();
+}
+
+function renderFilters() {
+  const container = document.getElementById('filtersContainer');
+  container.innerHTML = '';
+  filters.forEach((filter, i) => {
+    const div = document.createElement('div');
+    div.className = 'row align-items-center mb-2 filter-card';
+    div.innerHTML = `
+      <div class="col-md-4">
+        <select class="form-select">
+          <option value="">-- Select Column --</option>
+          ${allColumns.map(col => `<option value="${col}" ${col === filter.column ? 'selected' : ''}>${col}</option>`).join('')}
+        </select>
+      </div>
+      <div class="col-md-4">
+        <input type="text" class="form-control" placeholder="Comma-separated values" value="${filter.values.join(', ')}">
+      </div>
+      <div class="col-md-4">
+        <button class="btn btn-primary me-2">Update</button>
+        <button class="btn btn-danger">Delete</button>
+      </div>
+    `;
+
+    const select = div.querySelector('select');
+    const input = div.querySelector('input');
+    const updateBtn = div.querySelector('.btn-primary');
+    const deleteBtn = div.querySelector('.btn-danger');
+
+    select.addEventListener('change', (e) => updateFilter(i, 'column', e.target.value));
+    input.addEventListener('input', (e) => updateFilter(i, 'values', e.target.value));
+    updateBtn.addEventListener('click', () => renderTable());
+    deleteBtn.addEventListener('click', () => deleteFilter(i));
+
+    container.appendChild(div);
+  });
+}
+
+function applyFilters(data) {
+  return data.filter(row => {
+    return filters.every(f => {
+      if (!f.column || f.values.length === 0) return true;
+      return f.values.includes(String(row[f.column]));
+    });
+  });
+}
+
+function renderTable() {
+  const tableContainer = document.getElementById('tableContainer');
+  if (!workbookData.length) {
+    tableContainer.innerHTML = '';
+    return;
+  }
+
+  let filteredData = applyFilters(workbookData);
+
+  let html = '<table class="table table-bordered table-striped">';
+  html += '<thead><tr>' + selectedColumns.map(col => `<th>${col}</th>`).join('') + '</tr></thead>';
+  html += '<tbody>';
+  filteredData.forEach(row => {
+    html += '<tr>' + selectedColumns.map(col => `<td>${row[col]}</td>`).join('') + '</tr>';
+  });
+  html += '</tbody></table>';
+  tableContainer.innerHTML = html;
+}
+</script>
+</body>
+</html>
